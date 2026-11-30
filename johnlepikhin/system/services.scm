@@ -197,6 +197,9 @@
            (elogind-service-type config =>
                                  (elogind-configuration (inherit config)
                                                         (handle-power-key 'suspend)
+                                                        ;; Fn+4 on ThinkPads emits KEY_SLEEP and is
+                                                        ;; easily hit by accident.
+                                                        (handle-suspend-key 'ignore)
                                                         (handle-lid-switch-external-power 'suspend)
                                                         (handle-lid-switch 'suspend)
                                                         (suspend-state '("mem"))
