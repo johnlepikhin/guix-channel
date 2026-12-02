@@ -64,6 +64,13 @@ running() {
 exists() {
     docker inspect "$1" > /dev/null 2>&1
 }
+# The setup marker is keyed by the container's ID, not by its configuration
+# hash: setup state lives in the container, so a container recreated with
+# the same configuration (rb restart, a prune) must be set up again.
+setup_marker() {
+    printf '%s/.rb-setup-%s\n' "$home" \
+           "$(docker inspect -f '{{.Id}}' "$container" 2> /dev/null)"
+}
 digest() {
     sha256sum | cut -c1-32
 }
@@ -172,7 +179,8 @@ else
 fi'
 
 setup_container() {
-    local marker="$home/.rb-setup-$1"
+    local marker
+    marker=$(setup_marker)
     [ -e "$marker" ] && return 0
     note "setting up $container, log in $log"
     if { docker exec -u 0 "$container" sh -c "$passwd_script" sh \
@@ -214,7 +222,7 @@ ensure() {
     mkdir -p "$home/.rb"
     cmp -s "$wrap" "$home/.rb/rb-wrap" \
         || install -m 755 "$wrap" "$home/.rb/rb-wrap"
-    setup_container "$want"
+    setup_container
 }
 
 # Delete the NUL-separated paths on stdin from the tree, refusing any that
@@ -285,7 +293,7 @@ status() {
                "$(docker inspect -f '{{.State.Status}}' "$container")" \
                "$(docker inspect -f '{{.Config.Image}}' "$container")" \
                "$(docker inspect -f '{{.State.StartedAt}}' "$container")"
-        if ls "$home"/.rb-setup-"$(label "$container")" > /dev/null 2>&1; then
+        if [ -e "$(setup_marker)" ]; then
             printf 'setup:      done\n'
         else
             printf 'setup:      pending or failed, see %s\n' "$log"
