@@ -101,6 +101,7 @@
   #:use-module (johnlepikhin packages git-sync)
   #:use-module (johnlepikhin packages imdu)
   #:use-module (johnlepikhin packages oping)
+  #:use-module (johnlepikhin packages org-merge)
   #:use-module (johnlepikhin packages prettier)
   #:use-module (johnlepikhin packages puppet-lint)
   #:use-module (johnlepikhin packages ripsecrets)
@@ -263,6 +264,7 @@
    imdu
    moreutils
    netcat
+   org-merge
    pigz
    procps
    psmisc
