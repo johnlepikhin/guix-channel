@@ -26,7 +26,7 @@
 
 (define-public org-merge
   ;; No release has been tagged yet.
-  (let ((commit "34f2e10ae40f896b80fd9b843b4797c5eb2734ec")
+  (let ((commit "d23515f89f40d45c1f635506448a4afc642e7281")
         (revision "0"))
     (package
       (name "org-merge")
