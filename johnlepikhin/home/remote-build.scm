@@ -41,6 +41,11 @@
 ;;; image changes -- but never under a running command.  Setup commands
 ;;; run once per container; a failed setup is retried by the next command.
 ;;;
+;;; Images.  Missing images are built or pulled by a job on the host that
+;;; outlives rb.  rb waits for it at most $RB_IMAGE_WAIT seconds (default
+;;; 120), then fails with 75, so that a git hook falls back to a local build
+;;; instead of waiting on a slow registry; a later rb finds the image ready.
+;;;
 ;;; Commands without a terminal (pipes, editors, agents) get a heartbeat:
 ;;; when rb or the connection goes away, the remote command is killed
 ;;; instead of holding locks such as target/.cargo-lock.
@@ -63,8 +68,10 @@
 ;;;
 ;;; Errors of rb itself exit with 75 and an "rb:" prefix.
 ;;;
-;;; Docker's nightly `system prune --all' on a host removes stopped
-;;; containers with their images; rb therefore never stops a container.
+;;; rb labels its containers and built images "prune.keep": the nightly
+;;; `docker system prune --all' of make-server-services spares them, so a
+;;; container stopped by a reboot keeps its image.  rb removes images it
+;;; built once a container no longer uses them.
 
 (define-module (johnlepikhin home remote-build)
   #:use-module (gcrypt hash)
@@ -95,7 +102,7 @@
 
 ;; Part of every configuration hash: bump it when the container layout set
 ;; up by rbh.sh changes, so that existing containers are recreated.
-(define %rb-schema-version "1")
+(define %rb-schema-version "2")
 
 
 ;;;
@@ -741,8 +748,20 @@ manifest of the last sync."
        ;; Commands.
        ;;
 
+       ;; Seconds to wait for missing images before failing with 75.
+       (define (image-wait)
+         (match (getenv "RB_IMAGE_WAIT")
+           ((or #f "") 120)
+           (value
+            (let ((seconds (string->number value)))
+              (unless (and (exact-integer? seconds) (>= seconds 0))
+                (fail "RB_IMAGE_WAIT must be a number of seconds, not ~s"
+                      value))
+              seconds))))
+
        (define (ensure project force?)
          (let ((code (apply helper-code project "ensure"
+                            (number->string (image-wait))
                             (if force? '("force") '()))))
            (unless (zero? code)
              (exit code))))
@@ -874,6 +893,8 @@ Subcommands:
   pull             fetch newer images for the next command
   down [--purge]   remove containers and images [and all host data]
 To run a program named like a subcommand: rb -- NAME.
+Missing images are fetched on the host in the background; rb waits for
+them at most $RB_IMAGE_WAIT seconds (default 120).
 Errors of rb itself exit with 75.
 ")
          (exit 0))

@@ -53,12 +53,16 @@
                     #:delete-generations "1m"))
 
 ;; Nothing else ever removes images pulled for CI jobs, their stopped
-;; containers, the build cache or the runner cache volumes.
+;; containers, the build cache or the runner cache volumes.  Containers and
+;; images labelled "prune.keep" are spared: their owner cleans up after
+;; itself, and a container stopped by a reboot must not take its image
+;; along (rb of (johnlepikhin home remote-build) relies on this).
 (define %docker-prune-job
   #~(job "45 3 * * *"
          (let ((docker #$(file-append docker-cli "/bin/docker")))
            (string-append docker " system prune --all --force"
-                          " --filter until=168h && "
+                          " --filter until=168h"
+                          " --filter label!=prune.keep && "
                           ;; Docker 20.10 prunes named volumes too; from
                           ;; 23 on this needs --all.
                           docker " volume prune --force"))))

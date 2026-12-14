@@ -32,10 +32,15 @@
 set -euo pipefail
 
 readonly EX_TEMPFAIL=75
+# The host's nightly `docker system prune' spares what carries this label
+# (see make-server-services): a container stopped by a reboot would
+# otherwise go, and its image with it.
+readonly KEEP_LABEL=prune.keep
 die() { printf 'rb: %s\n' "$*" >&2; exit "$EX_TEMPFAIL"; }
 note() { printf 'rb: %s\n' "$*" >&2; }
 
 cd "$HOME"
+self=$(readlink -f "$0")
 [ $# -ge 5 ] || die "usage: rbh ROOT PROJECT SPEC WRAP COMMAND [ARG]..."
 root=$1 project=$2 spec=$3 wrap=$4 command=$5
 shift 5
@@ -47,6 +52,7 @@ dir="$root/$project"
 src="$dir/src"
 home="$dir/home"
 log="$dir/rb-setup.log"
+images_lock="$dir/.rb-images-lock"
 run="$home/.rb/run"
 container="rb-$project"
 mkdir -p "$src" "$run" "$root/tmp"
@@ -91,39 +97,105 @@ live_commands() {
     done
 }
 
-# Set IMAGE_REF and IMAGE_ID, building or pulling the image if needed.
-ensure_image() {
+# Set IMAGE_REF: the project's image, or one built from its Dockerfile and
+# tagged by what goes into the build.
+image_ref() {
     if [ -n "$DOCKERFILE" ]; then
-        local file="$src/$DOCKERFILE" context arg
-        local -a args=()
+        local file="$src/$DOCKERFILE"
         [ -f "$file" ] || die "$DOCKERFILE is missing from the synced tree"
         IMAGE_REF="rb/$project:$({ sha256sum < "$file"
                                    printf '%s\n' "${BUILD_ARGS[@]}" "$SCHEMA"
                                  } | digest | cut -c1-16)"
-        if ! docker image inspect "$IMAGE_REF" > /dev/null 2>&1; then
-            if [ -n "$CONTEXT" ]; then
-                context="$src/$CONTEXT"
-            else
-                # The Dockerfile copies nothing in: build without sending
-                # the tree, whose target/ may hold hundreds of gigabytes.
-                context="$dir/.rb-empty-context"
-                mkdir -p "$context"
-            fi
-            for arg in "${BUILD_ARGS[@]}"; do args+=(--build-arg "$arg"); done
-            note "building image $IMAGE_REF, log in $log"
-            docker build -t "$IMAGE_REF" -f "$file" "${args[@]}" "$context" \
-                   >> "$log" 2>&1 \
-                || die "image build failed, see $log"
-        fi
     else
         IMAGE_REF=$IMAGE
-        if ! docker image inspect "$IMAGE_REF" > /dev/null 2>&1; then
-            note "pulling $IMAGE_REF"
-            docker pull -q "$IMAGE_REF" >> "$log" 2>&1 \
-                || die "pull of $IMAGE_REF failed, see $log"
-        fi
     fi
-    IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$IMAGE_REF")
+}
+
+# Print the images of the container and the services that the host lacks.
+missing_images() {
+    local i ref
+    local -a refs=("$IMAGE_REF")
+    for i in "${!SERVICES[@]}"; do
+        declare -n svc_image="SVC_${i}_IMAGE"
+        refs+=("$svc_image")
+        unset -n svc_image
+    done
+    for ref in "${refs[@]}"; do
+        docker image inspect "$ref" > /dev/null 2>&1 || printf '%s\n' "$ref"
+    done
+}
+
+build_image() {
+    local context arg
+    local -a args=(--label "$KEEP_LABEL")
+    if [ -n "$CONTEXT" ]; then
+        context="$src/$CONTEXT"
+    else
+        # The Dockerfile copies nothing in: build without sending the
+        # tree, whose target/ may hold hundreds of gigabytes.
+        context="$dir/.rb-empty-context"
+        mkdir -p "$context"
+    fi
+    for arg in "${BUILD_ARGS[@]}"; do args+=(--build-arg "$arg"); done
+    docker build -t "$IMAGE_REF" -f "$src/$DOCKERFILE" "${args[@]}" "$context"
+}
+
+# The `images' job: build or pull the missing images, output to the log.
+fetch_images() {
+    local ref
+    local -a refs
+    image_ref
+    mapfile -t refs < <(missing_images)
+    printf '=== %s: fetching %s\n' "$(date '+%F %T')" "${refs[*]}"
+    for ref in "${refs[@]}"; do
+        if [ -n "$DOCKERFILE" ] && [ "$ref" = "$IMAGE_REF" ]; then
+            build_image || die "build of $ref failed"
+        else
+            docker pull "$ref" || die "pull of $ref failed"
+        fi
+    done
+    printf '=== %s: done\n' "$(date '+%F %T')"
+}
+
+# ensure_images WAIT: set IMAGE_REF and make sure the images are there.
+# Missing ones are fetched by a job of their own, which outlives rb and
+# holds the images lock while it runs: a slow registry then costs at most
+# WAIT seconds, rb fails with EX_TEMPFAIL (so that a git hook can fall back
+# to a local build) and a later run finds the images ready.
+ensure_images() {
+    local wait=$1 deadline started='' fd
+    image_ref
+    [ -z "$(missing_images)" ] && return 0
+    deadline=$((SECONDS + wait))
+    while [ -n "$(missing_images)" ]; do
+        # The job inherits the descriptor and with it the lock, so the lock
+        # is never free between the start of the job and its end.
+        exec {fd}> "$images_lock"
+        if flock -n "$fd"; then
+            if [ -n "$started" ]; then
+                exec {fd}>&-
+                [ -z "$(missing_images)" ] && break
+                die "fetching images failed, see $log"
+            fi
+            note "fetching images, log in $log"
+            setsid bash "$self" "$root" "$project" "$spec" "$wrap" images \
+                   < /dev/null >> "$log" 2>&1 &
+            started=1
+        fi
+        exec {fd}>&-
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            die "images are still being fetched in the background, see $log; retry later"
+        fi
+        sleep 2
+    done
+}
+
+# Built images are exempt from the host's prune: drop the superseded ones.
+remove_old_images() {
+    [ -n "$DOCKERFILE" ] || return 0
+    docker images --format '{{.Repository}}:{{.Tag}}' "rb/$project" \
+        | { grep -vxF "$IMAGE_REF" || true; } \
+        | xargs -r docker rmi > /dev/null 2>&1 || true
 }
 
 ensure_services() {
@@ -136,7 +208,7 @@ ensure_services() {
             docker rm -f "$name" > /dev/null 2>&1 || true
             note "starting service ${SERVICES[$i]}"
             docker run -d --name "$name" --label "rb.hash=$svc_hash" \
-                   --restart unless-stopped "${svc_args[@]}" "$svc_image" "${svc_cmd[@]}" \
+                   --label "$KEEP_LABEL" --restart unless-stopped "${svc_args[@]}" "$svc_image" "${svc_cmd[@]}" \
                    >> "$log" 2>&1 \
                 || die "service ${SERVICES[$i]} failed to start, see $log"
         elif ! running "$name"; then
@@ -150,6 +222,7 @@ ensure_services() {
 create_container() {
     local secret variable
     local -a args=(-d --init --name "$container" --label "rb.hash=$1"
+                   --label "$KEEP_LABEL"
                    --network host --user "$(id -u):$(id -g)"
                    --entrypoint sleep
                    -e "HOME=$RB_HOME" -w "$SRC_PATH"
@@ -200,12 +273,14 @@ setup_container() {
     fi
 }
 
-# ensure [force]: start the services and an up-to-date container.
+# ensure WAIT [force]: start the services and an up-to-date container,
+# waiting at most WAIT seconds for missing images.
 ensure() {
-    local force=${1:-} want busy
+    local wait=$1 force=${2:-} want busy image_id
+    ensure_images "$wait"
     ensure_services
-    ensure_image
-    want=$(printf '%s\n' "$CONFIG_HASH" "$IMAGE_ID" "$RB_HOME" \
+    image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE_REF")
+    want=$(printf '%s\n' "$CONFIG_HASH" "$image_id" "$RB_HOME" \
                   "$(id -u):$(id -g)" | digest)
     if [ "$force" = force ] || [ "$(label "$container")" != "$want" ]; then
         if exists "$container"; then
@@ -216,6 +291,7 @@ ensure() {
             docker rm -f "$container" > /dev/null
         fi
         create_container "$want"
+        remove_old_images
     elif ! running "$container"; then
         docker start "$container" > /dev/null || die "container failed to start"
     fi
@@ -307,6 +383,9 @@ status() {
                "$(docker inspect -f '{{.State.Status}}' "$name" 2> /dev/null \
                      | grep . || echo none)"
     done
+    if ! flock -n "$images_lock" true; then
+        printf 'images:     being fetched, see %s\n' "$log"
+    fi
     printf 'commands:   %s running\n' "$(live_commands | wc -l)"
     printf 'disk:       %s\n' "$(du -sh "$src" "$home" 2> /dev/null \
                                    | awk '{printf "%s %s  ", $1, $2}')"
@@ -372,7 +451,9 @@ case "$command" in
         mv "$dir/.rb-git-fingerprint.tmp" "$dir/.rb-git-fingerprint"
         cat > "$dir/.rb-manifest.tmp"
         mv "$dir/.rb-manifest.tmp" "$dir/.rb-manifest" ;;
-    ensure) ensure "${1:-}" ;;
+    ensure) ensure "$@" ;;
+    # Started by ensure_images, detached; holds the images lock.
+    images) fetch_images ;;
     exec)
         mode=$1 workdir=$2 id=$3
         shift 3
