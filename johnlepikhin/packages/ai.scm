@@ -51,7 +51,7 @@
 (define-public claude-code
   (package
     (name "claude-code")
-    (version "2.1.323")
+    (version "2.1.332")
     (source
      (origin
        (method url-fetch)
@@ -59,7 +59,7 @@
                            "@anthropic-ai/claude-code-linux-x64/-/"
                            "claude-code-linux-x64-" version ".tgz"))
        (sha256
-        (base32 "1qncxgq9ibj9581138wz6lq939kak7v7jwg8fg03jwhfv7xj696i"))))
+        (base32 "1waam39qfx5rncmlkwai0v705iq7zj0r3ppqrx13gsdyw3qz528w"))))
     (build-system trivial-build-system)
     (arguments
      (list #:modules '((guix build utils))
@@ -176,13 +176,13 @@ dependency resolution.")
 (define-public codex
   (package
     (name "codex")
-    (version "0.171.0")
+    (version "0.177.4")
     (source
      (origin
        (method url-fetch)
        (uri (codex-release-uri version "codex"))
        (sha256
-        (base32 "13ayq5b71ndap8plql3frddzpqyzwkaapy5jwmxmky09g3ja5fh1"))))
+        (base32 "0b6jcdz0gnv6v2mx4x6iipwd36z90lvs6b86g7jqaby4axfr6zyf"))))
     (build-system trivial-build-system)
     (arguments
      (list #:modules '((guix build utils))
@@ -218,7 +218,7 @@ dependency resolution.")
                       (uri (codex-release-uri version "codex-code-mode-host"))
                       (sha256
                        (base32
-                        "13467mppk1mazrzxhqywksfss8zs3dy6crwwki6hm38v1h1ik1np")))
+                        "1blhh6dcmp61rmprr4brj1cfmj25rq5gps44fp7yavjk15y5vwnf")))
                   "codex-code-mode-host")
 
                  (call-with-output-file (string-append bin "/codex")

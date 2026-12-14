@@ -42,10 +42,10 @@
 ;; updates itself in place when its AutoUpdate setting allows; in the store
 ;; that cannot happen, and Guix decides the version.
 (define-public antigravity-cli
-  (let ((build-id "5514532022517760"))
+  (let ((build-id "5105222847168512"))
     (package
       (name "antigravity-cli")
-      (version "1.5.15")
+      (version "1.5.31")
       (source
        (origin
          (method url-fetch)
@@ -54,7 +54,7 @@
                "antigravity-cli/" version "-" build-id
                "/linux-x64-musl/cli_linux_x64_musl.tar.gz"))
          (sha256
-          (base32 "0ilgpm6nrf276d0g0qd03fa1byzn4l3vc01a123530z86gxi89d1"))))
+          (base32 "1bkjx1v47722l5c1lzj7666lp2khw7xhkwy9k3y1zlcx6yz3abh1"))))
       (build-system trivial-build-system)
       (arguments
        (list #:modules '((guix build utils))
