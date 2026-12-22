@@ -22,7 +22,9 @@
   #:use-module (guix gexp)
   #:use-module (guix build-system trivial)
   #:use-module (gnu packages base)
+  #:use-module (gnu packages bootstrap)
   #:use-module (gnu packages compression)
+  #:use-module (gnu packages elf)
   #:use-module (nonguix licenses))
 
 ;; Google Antigravity CLI (`agy'), the terminal agent of Antigravity.
@@ -35,42 +37,54 @@
 ;;   v=$(curl -s .../antigravity-cli/latest)
 ;;   curl -s .../antigravity-cli/$v/manifest.json
 ;;
-;; Each tarball holds a single `antigravity' Go binary.  We take the
-;; `linux-x64-musl' build: it is statically linked, so it needs no
-;; patchelf, unlike the glibc build, which asks for /lib64/ld-linux.  Being
-;; Go, it reads the CA certificates from /etc/ssl/certs.  The binary
-;; updates itself in place when its AutoUpdate setting allows; in the store
-;; that cannot happen, and Guix decides the version.
+;; Each tarball holds a single `antigravity' Go binary.  Upstream used to
+;; publish a static `linux-x64-musl' build as well, but dropped it in 1.6
+;; (old musl URLs return 404 too), so we take the glibc `linux-x64' build.
+;; Its NEEDED entries are glibc's own libraries only, so repointing PT_INTERP
+;; at Guix's loader is enough: the loader finds its sibling libraries in its
+;; own directory.  No `--set-rpath': rewriting sections of such a large
+;; single-file binary is not worth the risk.  Being Go, it reads the CA
+;; certificates from /etc/ssl/certs.  The binary updates itself in place
+;; when its AutoUpdate setting allows; in the store that cannot happen, and
+;; Guix decides the version.
 (define-public antigravity-cli
-  (let ((build-id "5105222847168512"))
+  (let ((build-id "5702762789470208"))
     (package
       (name "antigravity-cli")
-      (version "1.5.31")
+      (version "1.6.2")
       (source
        (origin
          (method url-fetch)
          (uri (string-append
                "https://storage.googleapis.com/antigravity-public/"
                "antigravity-cli/" version "-" build-id
-               "/linux-x64-musl/cli_linux_x64_musl.tar.gz"))
+               "/linux-x64/cli_linux_x64.tar.gz"))
          (sha256
-          (base32 "1bkjx1v47722l5c1lzj7666lp2khw7xhkwy9k3y1zlcx6yz3abh1"))))
+          (base32 "0skkj2ql5w9jc1p6214zhfjcpq75pl5rlba1pwajh54abyrb49sx"))))
       (build-system trivial-build-system)
       (arguments
        (list #:modules '((guix build utils))
              #:builder
              #~(begin
                  (use-modules (guix build utils))
-                 (let ((bin (string-append #$output "/bin")))
+                 (let* ((bin (string-append #$output "/bin"))
+                        (agy (string-append bin "/agy")))
                    (setenv "PATH" (string-append #$(this-package-input "gzip")
                                                  "/bin"))
                    (mkdir-p bin)
                    (invoke #$(file-append (this-package-input "tar")
                                           "/bin/tar")
                            "-xzf" #$source "-C" bin "antigravity")
-                   (rename-file (string-append bin "/antigravity")
-                                (string-append bin "/agy"))))))
-      (inputs (list gzip tar))
+                   (rename-file (string-append bin "/antigravity") agy)
+                   (invoke #$(file-append (this-package-native-input
+                                           "patchelf")
+                                          "/bin/patchelf")
+                           "--set-interpreter"
+                           #$(file-append (this-package-input "glibc")
+                                          (glibc-dynamic-linker))
+                           agy)))))
+      (native-inputs (list patchelf))
+      (inputs (list glibc gzip tar))
       (supported-systems '("x86_64-linux"))
       (home-page "https://antigravity.google/product/antigravity-cli")
       (synopsis "Terminal agent of Google Antigravity")
