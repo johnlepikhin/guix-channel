@@ -51,7 +51,7 @@
 (define-public claude-code
   (package
     (name "claude-code")
-    (version "2.1.352")
+    (version "2.1.355")
     (source
      (origin
        (method url-fetch)
@@ -59,7 +59,7 @@
                            "@anthropic-ai/claude-code-linux-x64/-/"
                            "claude-code-linux-x64-" version ".tgz"))
        (sha256
-        (base32 "1dmj684hrqpsq6rbfc7asj62lc3zqclamvrn2dj92sf92zk5yv5a"))))
+        (base32 "07w35xilf6a4m3mkxn5q18cc1kc5l4yfq9bkz6iwdwkl3cd945xi"))))
     (build-system trivial-build-system)
     (arguments
      (list #:modules '((guix build utils))
