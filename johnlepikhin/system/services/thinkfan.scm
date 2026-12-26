@@ -63,18 +63,26 @@ fan speed based on temperature sensors."
   (program-file "thinkfan-sleep-hook"
     ;; The system profile holds the herd matching the running shepherd; the
     ;; `shepherd' package variable may be an older major version.
-    #~(let ((herd "/run/current-system/profile/bin/herd"))
+    #~(let ((herd "/run/current-system/profile/bin/herd")
+            (set-fan-level
+             (lambda (level)
+               (call-with-output-file #$%thinkfan-tpacpi-fan
+                 (lambda (port)
+                   (display (string-append "level " level) port))))))
         (cond
          ((string=? (cadr (command-line)) "pre")
           (system* herd "stop" "thinkfan")
-          ;; On exit thinkfan restores the fan level it read at startup,
-          ;; not "auto", so a manual level may survive into s2idle, where
-          ;; the EC keeps it for the whole sleep.  Force "auto" after the
-          ;; stop, even if the stop failed.
-          (call-with-output-file #$%thinkfan-tpacpi-fan
-            (lambda (port)
-              (display "level auto" port))))
+          ;; Turn the fan off explicitly.  In "auto" the EC starts the fan
+          ;; at a lower temperature than thinkfan does and, with the lid
+          ;; closed, keeps it spinning in s2idle even after the CPU has
+          ;; cooled down (seen on an X1 Carbon Gen 12).  Level 0 survives
+          ;; the sleep.  Do it after the stop, since thinkfan restores the
+          ;; level it read at startup on exit, and even if the stop failed.
+          (set-fan-level "0"))
          ((string=? (cadr (command-line)) "post")
+          ;; Never leave a running machine at level 0, should thinkfan fail
+          ;; to start.
+          (set-fan-level "auto")
           (system* herd "start" "thinkfan"))))))
 
 (define-public thinkfan-service-type
