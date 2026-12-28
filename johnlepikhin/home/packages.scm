@@ -107,6 +107,7 @@
   #:use-module (johnlepikhin packages ripsecrets)
   #:use-module (johnlepikhin packages rpm-spec-tool)
   #:use-module (johnlepikhin packages rust-nightly)
+  #:use-module (johnlepikhin packages scrcpy)
   #:use-module (johnlepikhin packages shadowplay)
   #:use-module (johnlepikhin packages mikrotik-winbox)
   ;; #:use-module (johnlepikhin packages telegram)
@@ -291,6 +292,7 @@
    macchanger
    playerctl
    powertop
+   scrcpy
    wireshark
    mikrotik-winbox))
 
