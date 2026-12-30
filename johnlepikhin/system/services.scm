@@ -262,6 +262,9 @@
                                ;; as (NAME FILE-LIKE).
                                (dnsmasq-configuration-files '())
                                (sleep-hooks '())
+                               ;; PCI addresses, such as "00:08.0", whose
+                               ;; runtime power management TLP must not touch.
+                               (runtime-pm-blacklist '())
                                ;; Garbage collection: see `make-guix-gc-job'.
                                (gc-job guix-gc-job)
                                ;; Whether the store keeps the build-time
@@ -320,6 +323,8 @@
                                      (sched-powersave-on-bat? #t)
                                      (cpu-boost-on-ac? #t)
                                      (max-lost-work-secs-on-bat 180)
+                                     (runtime-pm-blacklist
+                                      runtime-pm-blacklist)
                                      (wifi-pwr-on-bat? #f)))
          ;; Reset TLP manual mode on AC/battery switch.  The built-in
          ;; 85-tlp.rules calls "tlp auto" which respects manual mode set
