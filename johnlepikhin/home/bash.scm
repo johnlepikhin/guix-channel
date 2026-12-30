@@ -1,5 +1,5 @@
 ;;; GNU Guix --- Functional package management for GNU
-;;; Copyright © 2022 Evgenii Lepikhin <johnlepikhin@gmail.com>
+;;; Copyright © 2022, 2026 Evgenii Lepikhin <johnlepikhin@gmail.com>
 ;;;
 ;;; This file is not part of GNU Guix.
 ;;;
@@ -35,26 +35,18 @@ export HISTCONTROL=ignorespace:ignoredups")
 
 (define-public bashrc-ssh-agent
   "\
-SSH_ENV=\"$HOME/.ssh/agent-environment\"
+# One agent for all shells, at a fixed address.  The default location under
+# ~/.ssh does not work when /home is not readable by the user: ssh-agent opens
+# every directory on the way to it.
+export SSH_AUTH_SOCK=\"${XDG_RUNTIME_DIR:-/run/user/$UID}/ssh-agent.sock\"
 
-function start_agent {
+# Exit status 2 means that no agent answers; 1 is an agent without keys.
+ssh-add -l > /dev/null 2>&1
+if [ $? -eq 2 ]; then
     echo \"Initialising new SSH agent...\"
-    ssh-agent | sed 's/^echo/#echo/' > \"${SSH_ENV}\"
-    echo succeeded
-    chmod 600 \"${SSH_ENV}\"
-    . \"${SSH_ENV}\" > /dev/null
-    ssh-add;
-}
-
-# Source SSH settings, if applicable
-
-if [ -f \"${SSH_ENV}\" ]; then
-    . \"${SSH_ENV}\" > /dev/null
-    ps -ef | grep ${SSH_AGENT_PID} | grep ssh-agent$ > /dev/null || {
-        start_agent;
-    }
-else
-    start_agent;
+    # A socket left by a dead agent would make the bind fail.
+    rm -f \"$SSH_AUTH_SOCK\"
+    ssh-agent -a \"$SSH_AUTH_SOCK\" > /dev/null && ssh-add
 fi")
 
 (define-public bashrc-bash-prompt
