@@ -80,4 +80,6 @@
    tlp
    qemu-minimal
    runc
+   ;; Scanning front end; the backends come with sane-service-type.
+   simple-scan
    common-system-packages))

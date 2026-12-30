@@ -23,6 +23,7 @@
   #:use-module (gnu packages gnome)
   #:use-module (gnu packages linux)
   #:use-module (gnu packages networking)
+  #:use-module (gnu packages scanner)
   #:use-module (gnu packages xorg)
   #:use-module (gnu services admin)
   #:use-module (gnu services avahi)
@@ -241,7 +242,14 @@
                       dnsmasq-configuration-files))))
 
            (avahi-service-type config =>
-                               (avahi-configuration (ipv6? #f))))))
+                               (avahi-configuration (ipv6? #f)))
+
+           ;; sane-airscan finds driverless (eSCL/WSD) scanners on the
+           ;; network, such as those a print server shares with AirSane.
+           (sane-service-type config =>
+                              (sane-configuration
+                               (backends (list sane-backends
+                                               sane-airscan)))))))
 
 (define guix-pull-job
   #~(job "30 5   * * *" "guix pull"))
