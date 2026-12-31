@@ -67,6 +67,12 @@
                           ;; 23 on this needs --all.
                           docker " volume prune --force"))))
 
+;; Builds free hundreds of gigabytes a day.  Trimming them takes long and
+;; slows down all other writes, so do it once, at night, after the jobs that
+;; free space.
+(define %server-fstrim-job
+  (make-fstrim-job #:schedule "10 5 * * *"))
+
 (define* (make-server-services
           #:key
           (ssh-authorized-keys '())
@@ -106,7 +112,8 @@ by @code{docker-daemon-config-file}; dockerd reads it only when it starts."
 
    (service mcron-service-type
             (mcron-configuration
-             (jobs (list %server-gc-job fstrim-job %docker-prune-job))))
+             (jobs (list %server-gc-job %server-fstrim-job
+                        %docker-prune-job))))
    ;; Otherwise jobs added by a deploy run only after mcron is restarted.
    (service restart-on-upgrade-service-type)
 

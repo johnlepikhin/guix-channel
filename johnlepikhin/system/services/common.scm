@@ -28,6 +28,7 @@
             bordeaux-signing-key
             make-guix-gc-job
             make-system-generations-job
+            make-fstrim-job
             guix-gc-job
             fstrim-job
             prefer-ipv4-service
@@ -76,10 +77,13 @@ at deleted generations."
   #~(job #$schedule
          #$(string-append "guix system delete-generations " pattern)))
 
-;; trim free blocks on SSD.  mcron's PATH has no sbin directory.
-(define fstrim-job
-  #~(job "40 */2   * * *"
+(define* (make-fstrim-job #:key (schedule "40 */2   * * *"))
+  "Return an mcron job that trims the free blocks of the SSD under /."
+  ;; mcron's PATH has no sbin directory.
+  #~(job #$schedule
          (string-append #$(file-append util-linux "/sbin/fstrim") " -v /")))
+
+(define fstrim-job (make-fstrim-job))
 
 ;; IPv6 to Cloudflare (gitlab.com and others) times out on some networks,
 ;; while libgit2 tries addresses in getaddrinfo order without Happy Eyeballs,
