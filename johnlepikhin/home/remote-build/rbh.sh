@@ -41,7 +41,8 @@
 #
 # ROOT/tmp is the /tmp of all containers, except that every copy of a project
 # with worktrees has its own, tmp/ next to src/: PIDs repeat between
-# containers, and with them the names of temporary files.
+# containers, and with them the names of temporary files.  With TMP_SIZE, /tmp
+# is a tmpfs of the container instead.
 #
 # Errors of rb itself exit with 75 (EX_TEMPFAIL) and an "rb:" prefix, so
 # that they are not mistaken for a failure of the user's command.
@@ -286,7 +287,13 @@ create_container() {
                    --network host --user "$(id -u):$(id -g)"
                    --entrypoint sleep
                    -e "HOME=$RB_HOME" -w "$tree_path"
-                   -v "$home:$RB_HOME" -v "$src:$tree_path" -v "$tmp:/tmp")
+                   -v "$home:$RB_HOME" -v "$src:$tree_path")
+    if [ -n "$TMP_SIZE" ]; then
+        # exec: docker's default for a tmpfs is noexec.
+        args+=(--tmpfs "/tmp:exec,mode=1777,size=$TMP_SIZE")
+    else
+        args+=(-v "$tmp:/tmp")
+    fi
     if [ -n "$JOBS" ]; then
         mkdir -p "$root/.rb-jobserver"
         args+=(-v "$root/.rb-jobserver:/run/rb")
@@ -415,7 +422,9 @@ copy_cargo_cache() {
                 prune_fingerprints "$to/$profile/$part" "$names"
             fi
         done
-    done < <(cd "$from" && find . -maxdepth 4 -type d -name .fingerprint -prune)
+    # PROFILE/ and TRIPLE/PROFILE/ only: what lies deeper are target
+    # directories of the project's own scripts, too many to copy them all.
+    done < <(cd "$from" && find . -maxdepth 3 -type d -name .fingerprint -prune)
 }
 
 # Start the cargo target directories of a new worktree with those of another
@@ -502,6 +511,20 @@ measure_all() {
     done < <(all_copies)
 }
 
+# Tests leave files behind, and in a tmpfs these take memory for as long as the
+# container lives.  Once half of it is full, drop what is older than an hour,
+# unless a command runs that may use it.
+trim_tmp() {
+    [ -n "$TMP_SIZE" ] && [ -z "$(live_commands)" ] || return 0
+    # shellcheck disable=SC2016 # expanded in the container
+    docker exec -u 0 "$container" sh -c '
+        used=$(df -P /tmp | awk "NR == 2 { print \$5 + 0 }")
+        [ "$used" -ge 50 ] || exit 0
+        echo "rb: /tmp is $used% full, deleting files older than an hour" >&2
+        find /tmp -xdev -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} +
+    ' || note "cleaning /tmp of $container failed"
+}
+
 # ensure WAIT [force]: start the services and an up-to-date container,
 # waiting at most WAIT seconds for missing images.
 ensure() {
@@ -523,6 +546,7 @@ ensure() {
                     "$(id -u):$(id -g)"
              if [ -n "$copy" ]; then printf '%s\n' "$tree_path"; fi
              if [ -n "$WORKTREES" ]; then printf 'own tmp\n'; fi
+             if [ -n "$TMP_SIZE" ]; then printf 'tmpfs %s\n' "$TMP_SIZE"; fi
              if [ -n "$JOBS" ]; then printf 'jobserver\n'; fi
              if [ -n "${RB_SECCOMP:-}" ]; then printf '%s\n' "$RB_SECCOMP"; fi
            } | digest)
@@ -540,6 +564,7 @@ ensure() {
         docker start "$container" > /dev/null || die "container failed to start"
     fi
     setup_container
+    trim_tmp
     check_disk
 }
 
@@ -588,6 +613,18 @@ delete_paths() {
     done
 }
 
+# within DIRECTORY COMMAND...: run COMMAND there, in the container if
+# DIRECTORY is its tmpfs, which the host does not see.
+within() {
+    local directory=$1
+    shift
+    if [ -n "$TMP_SIZE" ] && [ "$directory" = /tmp ]; then
+        docker exec -i -w "$directory" "$container" "$@"
+    else
+        (cd "$directory" && "$@")
+    fi
+}
+
 # fetch KIND PATTERN...: tar of the files matching the patterns, KIND src
 # (relative to the tree) or tmp (relative to the shared /tmp).
 fetch() {
@@ -595,7 +632,13 @@ fetch() {
     shift
     case "$kind" in
         src) base=$src ;;
-        tmp) base=$tmp ;;
+        tmp)
+            base=$tmp
+            if [ -n "$TMP_SIZE" ]; then
+                base=/tmp
+                running "$container" \
+                    || die "$container is not running, and its /tmp is gone"
+            fi ;;
         *) die "unknown fetch root $kind" ;;
     esac
     for pattern in "$@"; do
@@ -611,9 +654,10 @@ fetch() {
                 *) start=. ;;
             esac
         fi
-        [ -e "$base/$start" ] || continue
-        (cd "$base" && find "$start" -path "./$pattern" -type f -print0)
-    done | (cd "$base" && tar -cf - --null -T -)
+        within "$base" test -e "$start" < /dev/null || continue
+        within "$base" find "$start" -path "./$pattern" -type f -print0 \
+               < /dev/null
+    done | within "$base" tar -cf - --null -T -
 }
 
 status() {

@@ -55,6 +55,9 @@
 ;;; the services are shared.  A new copy starts with the dependencies another
 ;;; one has compiled in its `seed-caches'.
 ;;;
+;;; With `tmp-size', /tmp is in memory: private to the container, emptied when
+;;; that is recreated or stops, and cleaned of old files as it fills up.
+;;;
 ;;; Parallel commands.  With `jobserver?', cargo takes its jobs from one pool
 ;;; of `jobs' tokens for all containers of the host.  With `exclusive-sync?',
 ;;; a sync that would change files waits for the commands running in that
@@ -212,8 +215,12 @@
   ;; Whether git worktrees of the project are copies of their own.
   (worktrees?  remote-build-project-worktrees? (default #f))
   ;; Cargo target directories, such as "target", whose compiled dependencies
-  ;; a new worktree gets from another copy.
+  ;; a new worktree gets from another copy.  Target directories that scripts
+  ;; keep deeper inside, as in target/checks/NAME, are left out.
   (seed-caches remote-build-project-seed-caches (default '()))
+  ;; Size of a /tmp in memory, e.g. "4g"; it counts towards `memory'.  #f for
+  ;; a /tmp on disk.
+  (tmp-size    remote-build-project-tmp-size (default #f))
   ;; Whether commands may create namespaces, as `unshare -rn' does.
   (namespaces? remote-build-project-namespaces? (default #f))
   ;; Whether cargo takes its jobs from the pool shared by all projects.
@@ -351,6 +358,7 @@ shared jobserver."
      (bash-variable "WORKTREES"
                     (if (remote-build-project-worktrees? project) "1" ""))
      (bash-array "SEED_CACHES" (remote-build-project-seed-caches project))
+     (bash-variable "TMP_SIZE" (or (remote-build-project-tmp-size project) ""))
      (bash-variable "JOBS"
                     (if (remote-build-project-jobserver? project)
                         (number->string jobs)
